@@ -1,12 +1,80 @@
 import os
 import sqlite3
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .categories import router as categories_router
+from .todos import router as todos_router
+from .events import router as events_router
+from .dashboard import router as dashboard_router
 
 app = FastAPI()
 
 DB_PATH = os.environ.get("ITEM_DB", "items.db")
+
+
+app.include_router(categories_router)
+app.include_router(todos_router)
+app.include_router(events_router)
+app.include_router(dashboard_router)
+
+NEW_API_PREFIXES = ("/api/categories", "/api/todos", "/api/events", "/api/dashboard")
+
+_HTTP_ERROR_CODES = {
+    400: "validation_error",
+    404: "not_found",
+    405: "method_not_allowed",
+    409: "conflict",
+}
+
+
+def _is_new_api(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in NEW_API_PREFIXES)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(request: Request, exc: RequestValidationError):
+    if _is_new_api(request.url.path):
+        return JSONResponse(
+            status_code=400,
+            content={"error": {"code": "validation_error", "message": "validation error"}},
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error_handler(request: Request, exc: StarletteHTTPException):
+    if _is_new_api(request.url.path):
+        if exc.status_code >= 500:
+            code = "internal_error"
+            message = "internal server error"
+        else:
+            code = _HTTP_ERROR_CODES.get(exc.status_code, "error")
+            message = str(exc.detail) if exc.detail is not None else "error"
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"code": code, "message": message}},
+            headers=exc.headers,
+        )
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error_handler(request: Request, exc: Exception):
+    if _is_new_api(request.url.path):
+        return JSONResponse(
+            status_code=500,
+            content={"error": {"code": "internal_error", "message": "internal server error"}},
+        )
+    return PlainTextResponse("Internal Server Error", status_code=500)
 
 
 def get_db() -> sqlite3.Connection:
