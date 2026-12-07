@@ -15,6 +15,7 @@ from .categories import router as categories_router
 from .todos import router as todos_router
 from .events import router as events_router
 from .dashboard import router as dashboard_router
+from .db import MIGRATION_NAME
 
 app = FastAPI()
 
@@ -89,8 +90,27 @@ def get_db() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS _migration_log (
+            migration_name TEXT PRIMARY KEY,
+            completed_at TEXT NOT NULL
+        )
+        """
+    )
     conn.commit()
     return conn
+
+
+def _migration_done(conn: sqlite3.Connection) -> bool:
+    """True once the one-shot items->todos migration has completed."""
+    return conn.execute(
+        "SELECT 1 FROM _migration_log WHERE migration_name = ?",
+        (MIGRATION_NAME,),
+    ).fetchone() is not None
+
+
+_READONLY_DETAIL = "items API is read-only after migration; use /api/todos instead"
 
 
 class ItemIn(BaseModel):
@@ -121,15 +141,25 @@ def list_items():
 def create_item(item: ItemIn):
     conn = get_db()
     try:
-        cur = conn.execute(
-            "INSERT INTO items (title, done) VALUES (?, ?)",
-            (item.title, int(item.done)),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT id, title, done FROM items WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
-        return row_to_item(row)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if _migration_done(conn):
+                raise HTTPException(status_code=405, detail=_READONLY_DETAIL)
+            cur = conn.execute(
+                "INSERT INTO items (title, done) VALUES (?, ?)",
+                (item.title, int(item.done)),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT id, title, done FROM items WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return row_to_item(row)
+        except HTTPException:
+            conn.rollback()
+            raise
+        except BaseException:
+            conn.rollback()
+            raise
     finally:
         conn.close()
 
@@ -138,22 +168,32 @@ def create_item(item: ItemIn):
 def patch_item(item_id: int, patch: ItemPatch):
     conn = get_db()
     try:
-        row = conn.execute(
-            "SELECT id, title, done FROM items WHERE id = ?", (item_id,)
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        title = patch.title if patch.title is not None else row["title"]
-        done = int(patch.done) if patch.done is not None else row["done"]
-        conn.execute(
-            "UPDATE items SET title = ?, done = ? WHERE id = ?",
-            (title, done, item_id),
-        )
-        conn.commit()
-        row = conn.execute(
-            "SELECT id, title, done FROM items WHERE id = ?", (item_id,)
-        ).fetchone()
-        return row_to_item(row)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if _migration_done(conn):
+                raise HTTPException(status_code=405, detail=_READONLY_DETAIL)
+            row = conn.execute(
+                "SELECT id, title, done FROM items WHERE id = ?", (item_id,)
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="item not found")
+            title = patch.title if patch.title is not None else row["title"]
+            done = int(patch.done) if patch.done is not None else row["done"]
+            conn.execute(
+                "UPDATE items SET title = ?, done = ? WHERE id = ?",
+                (title, done, item_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT id, title, done FROM items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return row_to_item(row)
+        except HTTPException:
+            conn.rollback()
+            raise
+        except BaseException:
+            conn.rollback()
+            raise
     finally:
         conn.close()
 
@@ -162,10 +202,20 @@ def patch_item(item_id: int, patch: ItemPatch):
 def delete_item(item_id: int):
     conn = get_db()
     try:
-        cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
-        conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="item not found")
-        return None
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if _migration_done(conn):
+                raise HTTPException(status_code=405, detail=_READONLY_DETAIL)
+            cur = conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+            conn.commit()
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="item not found")
+            return None
+        except HTTPException:
+            conn.rollback()
+            raise
+        except BaseException:
+            conn.rollback()
+            raise
     finally:
         conn.close()

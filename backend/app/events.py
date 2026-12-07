@@ -76,8 +76,9 @@ def list_events(
             conds.append("priority = ?")
             params.append(priority)
         if q is not None:
-            conds.append("title LIKE ?")
-            params.append(f"%{q}%")
+            # Design 14-03-B (api-ui.md): q searches title OR notes.
+            conds.append("(title LIKE ? OR notes LIKE ?)")
+            params.extend([f"%{q}%", f"%{q}%"])
         if start is not None or end is not None:
             s = _query_bound(start, False) if start is not None else None
             e = _query_bound(end, True) if end is not None else None

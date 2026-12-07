@@ -6,8 +6,9 @@
  * - persisted via setStoredLanguage() in a useEffect on every change
  * - exposed to descendants through LanguageContext (useLanguage)
  *
- * main.tsx is intentionally not modified; screen wiring and detailed CSS
- * are handled in later steps.
+ * Navigation is responsive (design 14-03-B, breakpoint 768px, see app.css):
+ * - PC (>=768px): top navigation in the header
+ * - Mobile (<768px): fixed bottom tab bar
  */
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
@@ -76,48 +77,32 @@ export function Layout({ current, onNavigate, children }: LayoutProps) {
 
   const translate = useCallback((key: TranslationKey) => t(key, lang), [lang]);
 
+  const navButtons = NAV_ITEMS.map((item) => (
+    <button
+      key={item.key}
+      type="button"
+      className={item.key === current ? "layout-nav-item is-active" : "layout-nav-item"}
+      aria-current={item.key === current ? "page" : undefined}
+      onClick={() => onNavigate(item.key)}
+    >
+      {translate(item.labelKey)}
+    </button>
+  ));
+
   return (
     <LanguageContext.Provider value={{ lang, toggleLanguage, t: translate }}>
-      <div
-        className="layout"
-        style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}
-      >
-        <header
-          className="layout-header"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: "0.5rem",
-            padding: "0.75rem 1rem",
-          }}
-        >
-          <h1 className="layout-title" style={{ margin: 0, fontSize: "1.125rem" }}>
-            {translate("app.title")}
-          </h1>
-          <nav
-            className="layout-nav"
-            style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem", flex: "1 1 auto" }}
-          >
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={item.key === current ? "layout-nav-item is-active" : "layout-nav-item"}
-                aria-current={item.key === current ? "page" : undefined}
-                onClick={() => onNavigate(item.key)}
-              >
-                {translate(item.labelKey)}
-              </button>
-            ))}
-          </nav>
+      <div className="layout">
+        <header className="layout-header">
+          <h1 className="layout-title">{translate("app.title")}</h1>
+          {/* Top navigation — visible on PC only (>=768px, app.css). */}
+          <nav className="layout-nav">{navButtons}</nav>
           <button type="button" className="layout-lang-toggle" onClick={toggleLanguage}>
             {lang === "ko" ? "日本語" : "한국어"}
           </button>
         </header>
-        <main className="layout-main" style={{ flex: "1 1 auto", padding: "1rem" }}>
-          {children}
-        </main>
+        <main className="layout-main">{children}</main>
+        {/* Bottom tab bar — visible on mobile only (<768px, app.css). */}
+        <nav className="layout-tabbar">{navButtons}</nav>
       </div>
     </LanguageContext.Provider>
   );

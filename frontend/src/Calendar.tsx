@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { listEvents } from "./api";
-import type { Event } from "./types";
+import { deleteEvent, listCategories, listEvents } from "./api";
+import type { Category, Event, Priority } from "./types";
 import { useLanguage } from "./Layout";
-import { ErrorState, PriorityBadge, EmptyState, LoadingState } from "./components";
+import { ConfirmDialog, ErrorState, PriorityBadge, EmptyState, LoadingState } from "./components";
+import { EventForm } from "./EventForm";
 
 // ─── Date helpers (Asia/Tokyo) ──────────────────────────────────────────────
 
@@ -92,9 +93,33 @@ export function Calendar() {
   const [month, setMonth] = useState<string>(() => todayStr().slice(0, 8) + "01");
   const [sel, setSel] = useState<string | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
+  const [cats, setCats] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  const [creating, setCreating] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<Event | null>(null);
+  const [deletingEvent, setDeletingEvent] = useState<Event | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  // Server-side filters (design 14-03-B): q (title/notes search), category,
+  // priority. Empty string = no filter; sent to /api/events together with
+  // the month grid date range (start/end).
+  const [filters, setFilters] = useState({ q: "", category_id: "", priority: "" });
+  const [qInput, setQInput] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+
+  const confirmDeleteEvent = async () => {
+    if (deletingEvent === null || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteEvent(deletingEvent.id);
+      setDeletingEvent(null);
+      await load();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const dates = gridDates(month);
   const today = todayStr();
@@ -106,8 +131,15 @@ export function Calendar() {
     setLoading(true);
     setError(null);
     try {
+      const grid = gridDates(month);
       const data = await listEvents(
-        { start: dates[0], end: dates[41] },
+        {
+          start: grid[0],
+          end: grid[41],
+          q: filters.q === "" ? undefined : filters.q,
+          category_id: filters.category_id === "" ? undefined : Number(filters.category_id),
+          priority: filters.priority === "" ? undefined : (filters.priority as Priority),
+        },
         ctrl.signal,
       );
       if (!ctrl.signal.aborted) {
@@ -122,27 +154,47 @@ export function Calendar() {
         setLoading(false);
       }
     }
-  }, [dates[0], dates[41]]);
+  }, [month, filters]);
 
   useEffect(() => {
     load();
     return () => abortRef.current?.abort();
   }, [load]);
 
+  useEffect(() => {
+    const ctrl = new AbortController();
+    listCategories(ctrl.signal)
+      .then((data) => {
+        if (!ctrl.signal.aborted) setCats(data);
+      })
+      .catch(() => {
+        /* category list is auxiliary for the event form */
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  const closeForms = () => {
+    setCreating(false);
+    setEditingEvent(null);
+  };
+
   const prevMonth = () => {
     setMonth((m) => addMonths(m, -1));
     setSel(null);
+    closeForms();
   };
 
   const nextMonth = () => {
     setMonth((m) => addMonths(m, 1));
     setSel(null);
+    closeForms();
   };
 
   const goToday = () => {
-    const t = todayStr();
-    setMonth(t.slice(0, 8) + "01");
-    setSel(t);
+    const todayKey = todayStr();
+    setMonth(todayKey.slice(0, 8) + "01");
+    setSel(todayKey);
+    closeForms();
   };
 
   // Group events by date
@@ -206,6 +258,61 @@ export function Calendar() {
         </div>
       </div>
 
+      {/* Filter bar: title/notes search (q), category, priority + reset.
+          Applied server-side together with the month grid date range. */}
+      <form
+        className="calendar-filterbar"
+        style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap", alignItems: "center" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          setFilters((f) => ({ ...f, q: qInput }));
+        }}
+      >
+        <input
+          className="calendar-search"
+          type="search"
+          value={qInput}
+          placeholder={t("calendar.searchPlaceholder")}
+          aria-label={t("common.search")}
+          onChange={(e) => setQInput(e.target.value)}
+          style={{ flex: "1 1 10rem", padding: "0.4rem 0.5rem" }}
+        />
+        <select
+          className="calendar-filter-category"
+          aria-label={t("event.category")}
+          value={filters.category_id}
+          onChange={(e) => setFilters((f) => ({ ...f, category_id: e.target.value }))}
+          style={{ padding: "0.4rem 0.5rem" }}
+        >
+          <option value="">{t("common.all")}</option>
+          {cats.map((c) => (
+            <option key={c.id} value={String(c.id)}>{c.name}</option>
+          ))}
+        </select>
+        <select
+          className="calendar-filter-priority"
+          aria-label={t("event.priority")}
+          value={filters.priority}
+          onChange={(e) => setFilters((f) => ({ ...f, priority: e.target.value }))}
+          style={{ padding: "0.4rem 0.5rem" }}
+        >
+          <option value="">{t("common.all")}</option>
+          <option value="high">{t("priority.high")}</option>
+          <option value="medium">{t("priority.medium")}</option>
+          <option value="low">{t("priority.low")}</option>
+        </select>
+        <button
+          type="button"
+          className="calendar-filter-reset"
+          onClick={() => {
+            setQInput("");
+            setFilters({ q: "", category_id: "", priority: "" });
+          }}
+        >
+          {t("calendar.filterReset")}
+        </button>
+      </form>
+
       {/* Body */}
       {loading ? (
         <LoadingState lang={lang} />
@@ -253,7 +360,10 @@ export function Calendar() {
                   key={d}
                   type="button"
                   className="calendar-cell"
-                  onClick={() => setSel(d === sel ? null : d)}
+                  onClick={() => {
+                    setSel(d === sel ? null : d);
+                    closeForms();
+                  }}
                   aria-pressed={isSel}
                   aria-label={`${d} ${evs.length} ${t("event.title")}`}
                   style={{
@@ -304,9 +414,43 @@ export function Calendar() {
           {/* Daily event list */}
           {sel && (
             <div className="calendar-day-list" style={{ marginTop: "0.75rem" }}>
-              <h3 style={{ margin: "0 0 0.5rem", fontSize: "0.875rem" }}>
-                {sel}
-              </h3>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
+                <h3 style={{ margin: 0, fontSize: "0.875rem" }}>
+                  {sel}
+                </h3>
+                <button type="button" className="calendar-new-event" onClick={() => setCreating(true)}>
+                  {t("event.new")}
+                </button>
+              </div>
+              {creating && (
+                <div style={{ marginBottom: "0.5rem" }}>
+                  <EventForm
+                    event={null}
+                    defaultDate={sel}
+                    categories={cats}
+                    lang={lang}
+                    onSaved={() => {
+                      setCreating(false);
+                      void load();
+                    }}
+                    onCancel={() => setCreating(false)}
+                  />
+                </div>
+              )}
+              {editingEvent !== null && (
+                <div style={{ marginBottom: "0.5rem" }}>
+                  <EventForm
+                    event={editingEvent}
+                    categories={cats}
+                    lang={lang}
+                    onSaved={() => {
+                      setEditingEvent(null);
+                      void load();
+                    }}
+                    onCancel={() => setEditingEvent(null)}
+                  />
+                </div>
+              )}
               {selEvents.length === 0 ? (
                 <EmptyState message={t("calendar.noEvents")} />
               ) : (
@@ -339,13 +483,35 @@ export function Calendar() {
                                   ? `${timePart(ev.start_at)} ~ ${timePart(ev.end_at)}`
                                   : timePart(ev.start_at)}
                           </span>
+                          {ev.notes !== "" && (
+                            <span style={{ display: "block", fontSize: "0.75rem", color: "#777" }}>
+                              {ev.notes}
+                            </span>
+                          )}
                         </span>
+                        <button type="button" className="calendar-event-edit" onClick={() => setEditingEvent(ev)}>
+                          {t("common.edit")}
+                        </button>
+                        <button type="button" className="calendar-event-delete" onClick={() => setDeletingEvent(ev)}>
+                          {t("common.delete")}
+                        </button>
                       </li>
                     );
                   })}
                 </ul>
               )}
             </div>
+          )}
+          {deletingEvent !== null && (
+            <ConfirmDialog
+              title={t("event.deleteConfirmTitle")}
+              message={t("event.deleteConfirm")}
+              lang={lang}
+              confirmLabel={t("event.delete")}
+              busy={deleting}
+              onConfirm={() => void confirmDeleteEvent()}
+              onCancel={() => setDeletingEvent(null)}
+            />
           )}
         </>
       )}

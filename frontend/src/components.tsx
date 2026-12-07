@@ -238,6 +238,9 @@ export function ConfirmDialog({
       style={{
         position: "fixed",
         inset: 0,
+        // Above the mobile bottom tab bar (z-index 10, app.css) so the
+        // modal is never covered by navigation.
+        zIndex: 100,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",

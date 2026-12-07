@@ -29,6 +29,8 @@ const translations = {
     "calendar.nextMonth": "다음 달",
     "calendar.allDay": "종일",
     "calendar.noEvents": "일정이 없습니다.",
+    "calendar.searchPlaceholder": "일정 제목·메모 검색...",
+    "calendar.filterReset": "초기화",
 
     // Todo
     "todo.title": "할 일",
@@ -153,6 +155,8 @@ const translations = {
     "calendar.nextMonth": "次の月",
     "calendar.allDay": "終日",
     "calendar.noEvents": "予定はありません。",
+    "calendar.searchPlaceholder": "予定のタイトル・メモを検索...",
+    "calendar.filterReset": "リセット",
 
     // Todo
     "todo.title": "タスク",
